@@ -9,10 +9,9 @@ import {
   ShieldCheck,
   Wrench,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LocationMap } from '../components/LocationMap';
-import { BRAND_CONFIG } from '../config/brand';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useCatalogData } from '../hooks/useCatalogData';
@@ -29,12 +28,51 @@ export function WorkerRegisterPage() {
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [name, setName] = useState('');
   const [selectedSkills, setSelectedSkills] = useState([]);
-  const [city, setCity] = useState(BRAND_CONFIG.defaultCity);
+  const [city, setCity] = useState('');
   const [locality, setLocality] = useState('');
   const [pincode, setPincode] = useState('');
+  const [pinLocalities, setPinLocalities] = useState([]);
+  const [pinStatus, setPinStatus] = useState('');
   const [serviceRadiusKm, setServiceRadiusKm] = useState(5);
   const [coordinates, setCoordinates] = useState(null);
   const [consent, setConsent] = useState(false);
+
+  // Auto-resolve city & locality suggestions when 6-digit Indian PIN code is typed
+  useEffect(() => {
+    const clean = pincode.trim();
+    if (!/^[1-9][0-9]{5}$/.test(clean)) {
+      setPinLocalities([]);
+      setPinStatus('');
+      return;
+    }
+    let active = true;
+    setPinStatus('Looking up PIN...');
+    api
+      .get(`/locations/pincode/${clean}`)
+      .then((res) => {
+        if (!active) return;
+        const loc = res.data.location;
+        if (loc) {
+          if (loc.city || loc.district) setCity(loc.city || loc.district);
+          if (loc.localities?.length > 0) {
+            setPinLocalities(loc.localities);
+            setLocality((prev) => prev || loc.primaryLocality || loc.localities[0]);
+          }
+          if (loc.coordinates?.length === 2) {
+            setCoordinates(loc.coordinates);
+          }
+          setPinStatus(
+            `${loc.city || loc.district}${loc.state ? `, ${loc.state}` : ''}`
+          );
+        }
+      })
+      .catch(() => {
+        if (active) setPinStatus('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [pincode]);
 
   // Optional OTP verification
   const [otpSentInfo, setOtpSentInfo] = useState(null);
@@ -330,6 +368,21 @@ export function WorkerRegisterPage() {
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">
+                {t('workerReg.pincodeLabel')}
+              </label>
+              <input
+                type="text"
+                maxLength={6}
+                value={pincode}
+                onChange={(e) => setPincode(e.target.value)}
+                placeholder="e.g. 274502 or 452010"
+                className="input-field"
+              />
+              {pinStatus && <span className="mt-1 block text-[11px] font-semibold text-emerald-700">{pinStatus}</span>}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-600">
                 {t('workerReg.cityLabel')} *
               </label>
               <input
@@ -338,6 +391,7 @@ export function WorkerRegisterPage() {
                 list="kc-reg-cities"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
+                placeholder="Type any Indian city / district"
                 className="input-field"
               />
               <datalist id="kc-reg-cities">
@@ -357,28 +411,17 @@ export function WorkerRegisterPage() {
                 list="kc-reg-localities"
                 value={locality}
                 onChange={(e) => setLocality(e.target.value)}
-                placeholder="e.g. Vijay Nagar"
+                placeholder="Area / Town / Village"
                 className="input-field"
               />
               <datalist id="kc-reg-localities">
+                {pinLocalities.map((name) => (
+                  <option key={name} value={name} />
+                ))}
                 {localities.map((l) => (
                   <option key={l.slug} value={l.name} />
                 ))}
               </datalist>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-600">
-                {t('workerReg.pincodeLabel')}
-              </label>
-              <input
-                type="text"
-                maxLength={6}
-                value={pincode}
-                onChange={(e) => setPincode(e.target.value)}
-                placeholder="e.g. 452010"
-                className="input-field"
-              />
             </div>
           </div>
 

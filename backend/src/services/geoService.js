@@ -1,10 +1,11 @@
 import { City, Locality, PlatformSetting, Worker } from '../models/index.js';
+import { lookupIndiaPincode, resolveIndiaPlaceText } from './indiaLocationService.js';
 
 const DEFAULT_RADII_STEPS = [2, 3, 5, 10];
 const DEFAULT_MIN_RESULTS = 3;
 
 /**
- * Resolves geographic center [lng, lat] from GPS coordinates, locality, PIN code, or city.
+ * Resolves geographic center [lng, lat] from GPS coordinates, India-wide PIN code, locality, or any Indian city/town.
  */
 export async function resolveSearchLocation({ lat, lng, city, locality, pincode }) {
   const parsedLat = lat !== undefined && lat !== '' ? Number(lat) : null;
@@ -30,35 +31,49 @@ export async function resolveSearchLocation({ lat, lng, city, locality, pincode 
     };
   }
 
+  // 1. PIN code takes strict priority — never fall back to an unrelated city if PIN was provided
   if (pincode && /^[1-9][0-9]{5}$/.test(String(pincode).trim())) {
     const cleanPin = String(pincode).trim();
-    const locByPin = await Locality.findOne({ pincode: cleanPin, isActive: true }).populate('city');
-    if (locByPin) {
+    const pinInfo = await lookupIndiaPincode(cleanPin);
+    if (pinInfo) {
+      const labelCity = pinInfo.district || pinInfo.city;
+      const label = [
+        pinInfo.primaryLocality,
+        labelCity && labelCity !== pinInfo.primaryLocality ? labelCity : '',
+        pinInfo.state || '',
+      ]
+        .filter(Boolean)
+        .join(', ');
       return {
-        coordinates: locByPin.center.coordinates,
-        label: `${locByPin.name}, ${locByPin.city?.name || ''} (${cleanPin})`,
-        resolvedBy: 'pincode',
-        cityName: locByPin.city?.name || '',
-        localityName: locByPin.name,
+        coordinates: pinInfo.coordinates || null,
+        label: `${label || cleanPin} (${cleanPin})`,
+        resolvedBy: pinInfo.source || 'pincode',
+        cityName: pinInfo.city || pinInfo.district || '',
+        localityName: pinInfo.primaryLocality || '',
+        state: pinInfo.state || '',
         pincode: cleanPin,
       };
     }
-    // Fallback: match any worker or city center via PIN prefix
-    const workerByPin = await Worker.findOne({ pincode: cleanPin, approvalStatus: 'approved' });
-    if (workerByPin) {
-      return {
-        coordinates: workerByPin.location.coordinates,
-        label: `${workerByPin.locality}, ${workerByPin.city} (${cleanPin})`,
-        resolvedBy: 'pincode_worker_area',
-        cityName: workerByPin.city,
-        localityName: workerByPin.locality,
-        pincode: cleanPin,
-      };
-    }
+    return {
+      coordinates: null,
+      label: `PIN ${cleanPin}`,
+      resolvedBy: 'pincode_unmapped',
+      cityName: '',
+      localityName: '',
+      pincode: cleanPin,
+    };
   }
 
+  // 2. Manual Locality / Town / City search across India
   if (locality) {
-    const regex = new RegExp(`^${String(locality).trim()}$`, 'i');
+    const cleanLocality = String(locality).trim();
+    const combinedQuery =
+      city && !cleanLocality.toLowerCase().includes(String(city).trim().toLowerCase())
+        ? `${cleanLocality}, ${String(city).trim()}`
+        : cleanLocality;
+
+    const escaped = cleanLocality.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`^${escaped}$`, 'i');
     const locDoc = await Locality.findOne({ name: regex, isActive: true }).populate('city');
     if (locDoc && (!city || locDoc.city?.name.toLowerCase() === String(city).trim().toLowerCase())) {
       return {
@@ -70,11 +85,26 @@ export async function resolveSearchLocation({ lat, lng, city, locality, pincode 
         pincode: locDoc.pincode,
       };
     }
+
+    const place = await resolveIndiaPlaceText(combinedQuery);
+    if (place) {
+      return {
+        coordinates: place.coordinates || null,
+        label: place.label,
+        resolvedBy: place.source,
+        cityName: place.city,
+        localityName: place.locality,
+        state: place.state || '',
+        pincode: place.pincode || '',
+      };
+    }
   }
 
+  // 3. Explicit City name across India
   if (city) {
-    const cityRegex = new RegExp(`^${String(city).trim()}$`, 'i');
-    const cityDoc = await City.findOne({ name: cityRegex, isActive: true });
+    const cleanCity = String(city).trim();
+    const escaped = cleanCity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const cityDoc = await City.findOne({ name: new RegExp(`^${escaped}$`, 'i'), isActive: true });
     if (cityDoc) {
       return {
         coordinates: cityDoc.center.coordinates,
@@ -82,7 +112,21 @@ export async function resolveSearchLocation({ lat, lng, city, locality, pincode 
         resolvedBy: 'city',
         cityName: cityDoc.name,
         localityName: '',
+        state: cityDoc.state,
         pincode: '',
+      };
+    }
+
+    const place = await resolveIndiaPlaceText(cleanCity);
+    if (place) {
+      return {
+        coordinates: place.coordinates || null,
+        label: place.label,
+        resolvedBy: place.source,
+        cityName: place.city,
+        localityName: place.locality,
+        state: place.state || '',
+        pincode: place.pincode || '',
       };
     }
   }
@@ -235,11 +279,16 @@ export async function searchNearbyWorkers(params) {
     maxPrice,
   });
 
-  // If no coordinates could be resolved at all (e.g. unmapped free-text city), fallback to city/locality regex filter
-  if (!resolvedLocation) {
-    if (city) matchQuery.city = new RegExp(String(city).trim(), 'i');
-    if (locality) matchQuery.locality = new RegExp(String(locality).trim(), 'i');
-    if (pincode) matchQuery.pincode = String(pincode).trim();
+  // If no coordinates could be resolved (e.g. offline geocoder), fallback cleanly using resolved city/locality/pincode text
+  if (!resolvedLocation || !resolvedLocation.coordinates) {
+    if (pincode) {
+      matchQuery.pincode = String(pincode).trim();
+    } else {
+      if (resolvedLocation?.cityName || city) {
+        matchQuery.city = new RegExp(String(resolvedLocation?.cityName || city).trim(), 'i');
+      }
+      if (locality) matchQuery.locality = new RegExp(String(locality).trim(), 'i');
+    }
 
     const fallbackDocs = await Worker.find(matchQuery).limit(50);
     const wrapped = fallbackDocs.map((w) => {
@@ -248,7 +297,7 @@ export async function searchNearbyWorkers(params) {
     });
     return {
       workers: wrapped.map((w) => w.toPublicJSON(null)),
-      resolvedLocation: null,
+      resolvedLocation: resolvedLocation || null,
       searchedRadiusKm: null,
       expansionPath: [],
       isExpanded: false,

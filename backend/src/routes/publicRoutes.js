@@ -13,6 +13,10 @@ import {
   Subcategory,
   Worker,
 } from '../models/index.js';
+import {
+  lookupIndiaPincode,
+  suggestIndiaLocations,
+} from '../services/indiaLocationService.js';
 
 const router = Router();
 
@@ -148,6 +152,32 @@ router.get('/locations/localities', async (req, res, next) => {
       localities = localities.filter((l) => l.city?.name?.toLowerCase() === cityLower);
     }
     res.json({ localities });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/locations/pincode/:pincode', async (req, res, next) => {
+  try {
+    const cleanPin = String(req.params.pincode || '').trim();
+    if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
+      return res.status(400).json({ error: 'Please provide a valid 6-digit Indian PIN code.' });
+    }
+    const resolved = await lookupIndiaPincode(cleanPin);
+    if (!resolved) {
+      return res.status(404).json({ error: `Could not locate PIN code ${cleanPin}.` });
+    }
+    return res.json({ location: resolved });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/locations/suggest', async (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const suggestions = await suggestIndiaLocations(q);
+    res.json({ suggestions });
   } catch (err) {
     next(err);
   }

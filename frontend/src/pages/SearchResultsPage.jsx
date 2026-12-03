@@ -14,7 +14,6 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { LocationMap } from '../components/LocationMap';
 import { SearchWidget } from '../components/SearchWidget';
 import { WorkerCard } from '../components/WorkerCard';
-import { BRAND_CONFIG } from '../config/brand';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useCatalogData } from '../hooks/useCatalogData';
@@ -46,7 +45,7 @@ export function SearchResultsPage() {
   const [pickMapOpen, setPickMapOpen] = useState(false);
 
   const activeCategory = searchParams.get('category') || '';
-  const activeCity = searchParams.get('city') || BRAND_CONFIG.defaultCity;
+  const activeCity = searchParams.get('city') || '';
   const activeLocality = searchParams.get('locality') || '';
   const activePincode = searchParams.get('pincode') || '';
   const activeLat = searchParams.get('lat') || '';
@@ -149,8 +148,7 @@ export function SearchResultsPage() {
         categories={categories}
         cities={cities}
         initialCategory={activeCategory}
-        initialCity={activeCity}
-        initialLocationText={activePincode || activeLocality}
+        initialLocationText={activePincode || activeLocality || activeCity}
         compact
         onSearchSubmit={(newParams) => {
           setSearchParams({ ...newParams, sortBy });
@@ -403,15 +401,24 @@ export function SearchResultsPage() {
                     {t('search.expandRadiusBtn')} {meta.suggestedNextRadiusKm} km
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSearchParams({ city: activeCity, radiusKm: '25', autoExpand: 'false' })
-                  }
-                  className="btn-secondary py-2.5 text-xs"
-                >
-                  Show All Services in {activeCity}
-                </button>
+                {activeCity || meta.resolvedLocation?.cityName ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSearchParams({
+                        city: activeCity || meta.resolvedLocation?.cityName,
+                        radiusKm: '25',
+                        autoExpand: 'false',
+                      })
+                    }
+                    className="btn-secondary py-2.5 text-xs"
+                  >
+                    Show All Services in {activeCity || meta.resolvedLocation?.cityName}
+                  </button>
+                ) : null}
+                <Link to="/worker/register" className="btn-secondary py-2.5 text-xs">
+                  Register a Worker in This Area
+                </Link>
               </div>
             </div>
           ) : (

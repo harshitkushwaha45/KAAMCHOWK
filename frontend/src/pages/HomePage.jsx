@@ -101,7 +101,7 @@ export function HomePage() {
           </div>
 
           <div className="mx-auto mt-9 max-w-5xl text-slate-900">
-            <SearchWidget categories={categories} cities={cities} initialCity={BRAND_CONFIG.defaultCity} />
+            <SearchWidget categories={categories} cities={cities} />
           </div>
 
           {/* Honest Platform Pillars */}

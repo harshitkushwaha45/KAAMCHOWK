@@ -91,6 +91,20 @@ test('GET /api/workers/search supports PIN code lookup (452010)', async () => {
   assert.ok(res.body.workers.length >= 1);
 });
 
+test('India-wide PIN resolution (274502) and search never silently fall back to Indore', async () => {
+  const pinRes = await request(app).get('/api/locations/pincode/274502');
+  assert.equal(pinRes.status, 200);
+  assert.equal(pinRes.body.location.pincode, '274502');
+  assert.match(pinRes.body.location.district, /Deoria/i);
+
+  const searchRes = await request(app)
+    .get('/api/workers/search')
+    .query({ category: 'carpenter', pincode: '274502', city: 'Indore' });
+  assert.equal(searchRes.status, 200);
+  assert.equal(searchRes.body.resolvedLocation.pincode, '274502');
+  assert.equal(searchRes.body.workers.length, 0);
+});
+
 test('Worker basic registration requires explicit consent and keeps listing pending until admin approval', async () => {
   const badRes = await request(app)
     .post('/api/workers/register')

@@ -20,6 +20,7 @@ import {
   Worker,
 } from '../models/index.js';
 import { searchNearbyWorkers } from '../services/geoService.js';
+import { lookupIndiaPincode, resolveIndiaPlaceText } from '../services/indiaLocationService.js';
 import { requestOtp, verifyOtp } from '../services/otpService.js';
 import { normalizePhone } from '../utils/phone.js';
 
@@ -60,8 +61,24 @@ async function resolveCoordinatesForWorker({ coordinates, city, locality, pincod
     }
   }
 
-  // Fallback default center (Indore central) if an unmapped town is typed without GPS;
-  // clearly flagged on locality text while allowing city/locality text search.
+  // India-wide PIN code resolution (e.g. Tier-2/3 towns via India Post + OSM Nominatim)
+  if (pincode && /^[1-9][0-9]{5}$/.test(String(pincode).trim())) {
+    const pinInfo = await lookupIndiaPincode(pincode);
+    if (pinInfo?.coordinates) {
+      return { coords: pinInfo.coordinates, cityDoc: null, locDoc: null };
+    }
+  }
+
+  // India-wide City / Locality text geocoding
+  const placeQuery = [locality, city].filter(Boolean).join(', ');
+  if (placeQuery) {
+    const place = await resolveIndiaPlaceText(placeQuery);
+    if (place?.coordinates) {
+      return { coords: place.coordinates, cityDoc: null, locDoc: null };
+    }
+  }
+
+  // Final fallback if external geocoder is offline
   const firstLaunchCity = await City.findOne({ isLaunchRegion: true });
   return {
     coords: firstLaunchCity?.center?.coordinates || [75.8577, 22.7196],

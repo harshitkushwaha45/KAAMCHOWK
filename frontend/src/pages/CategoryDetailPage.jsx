@@ -149,7 +149,6 @@ export function CategoryDetailPage() {
           categories={categories}
           cities={cities}
           initialCategory={category.slug}
-          initialCity={BRAND_CONFIG.defaultCity}
           compact
         />
       </div>

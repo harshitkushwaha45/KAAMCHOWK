@@ -28,6 +28,7 @@ import {
   Worker,
 } from '../models/index.js';
 import { recordAuditLog } from '../services/auditService.js';
+import { lookupIndiaPincode, resolveIndiaPlaceText } from '../services/indiaLocationService.js';
 import { normalizePhone } from '../utils/phone.js';
 
 const router = Router();
@@ -290,7 +291,18 @@ router.post('/workers', validateBody(adminCreateWorkerSchema), async (req, res, 
       name: new RegExp(`^${data.locality.trim()}$`, 'i'),
     });
     if (!coords || (coords[0] === 0 && coords[1] === 0)) {
-      coords = locDoc?.center?.coordinates || cityDoc?.center?.coordinates || [75.8577, 22.7196];
+      coords = locDoc?.center?.coordinates || cityDoc?.center?.coordinates;
+    }
+    if (!coords && data.pincode) {
+      const pinInfo = await lookupIndiaPincode(data.pincode);
+      if (pinInfo?.coordinates) coords = pinInfo.coordinates;
+    }
+    if (!coords) {
+      const place = await resolveIndiaPlaceText(`${data.locality}, ${data.city}`);
+      if (place?.coordinates) coords = place.coordinates;
+    }
+    if (!coords) {
+      coords = [75.8577, 22.7196];
     }
 
     const ver = data.verification || {
